@@ -1,0 +1,93 @@
+# X86 云手机平台 —— 公网生产部署（Caddy 自动 HTTPS）
+# ---------------------------------------------------------------------------
+# 用法（在仓库根目录）：
+#   cp deploy/prod/.env.example deploy/prod/.env   # 首次；deploy-prod.sh 会自动生成并填随机密钥
+#   bash deploy/scripts/deploy-prod.sh
+#
+# 对外只暴露 Caddy 的 80/443；后端与数据库只在 compose 内网可达。
+# 前端 nginx 继续负责托管 dist 并把 /api（含 /api/ws）反代到 backend:8000。
+# ---------------------------------------------------------------------------
+
+name: cloud-phone
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-cloud}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 deploy/prod/.env 中设置 POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-cloud}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cloud} -d ${POSTGRES_DB:-cloud}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    # 不映射端口：仅 compose 内网可达
+
+  backend:
+    build:
+      context: ../../backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      CLOUD_DEBUG: "false"
+      CLOUD_DEVICE_BACKEND: ${CLOUD_DEVICE_BACKEND:-simulator}
+      CLOUD_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-cloud}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-cloud}
+      CLOUD_JWT_SECRET: ${CLOUD_JWT_SECRET:?请在 deploy/prod/.env 中设置 CLOUD_JWT_SECRET}
+      CLOUD_JWT_EXPIRE_MINUTES: ${CLOUD_JWT_EXPIRE_MINUTES:-720}
+      CLOUD_ADMIN_USERNAME: ${CLOUD_ADMIN_USERNAME:-admin}
+      CLOUD_ADMIN_PASSWORD: ${CLOUD_ADMIN_PASSWORD:?请在 deploy/prod/.env 中设置 CLOUD_ADMIN_PASSWORD}
+      CLOUD_LOGIN_CAPTCHA_ENABLED: ${CLOUD_LOGIN_CAPTCHA_ENABLED:-true}
+      CLOUD_LOG_LEVEL: ${CLOUD_LOG_LEVEL:-INFO}
+      CLOUD_CORS_ORIGINS: '["https://${DOMAIN}"]'
+      TZ: ${TZ:-Asia/Shanghai}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    # 不映射端口：只允许经 Caddy -> 前端 nginx 访问
+
+  frontend:
+    build:
+      context: ../..
+      dockerfile: frontend/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:80/"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - frontend
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"      # HTTP/3
+    environment:
+      DOMAIN: ${DOMAIN:?请在 deploy/prod/.env 中设置 DOMAIN（指向本机的域名）}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  postgres_data:
+  caddy_data:
+  caddy_config:

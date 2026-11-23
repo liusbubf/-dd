@@ -26,6 +26,40 @@
 
 ---
 
+## 场景 0：公网部署（Caddy 自动 HTTPS，对外可访问）
+
+面向「一台有公网 IP 的 Linux 服务器 + 一个域名」，一条命令起全套并自动签发证书。
+
+前置：Ubuntu 22.04+ / 2C4G 起，已装 Docker 与 Compose v2；域名 A 记录已指向该服务器；
+云厂商安全组放行 **80 / 443**。
+
+```bash
+# 1) 首次运行：自动生成 deploy/prod/.env（含随机 JWT 密钥、数据库口令、管理员口令）
+bash deploy/scripts/deploy-prod.sh
+#    按提示编辑 deploy/prod/.env，把 DOMAIN / ACME_EMAIL 改成真实值后再次执行
+bash deploy/scripts/deploy-prod.sh
+
+# 2) 之后更新代码
+git pull && bash deploy/scripts/deploy-prod.sh --rebuild
+```
+
+组成（`deploy/prod/docker-compose.prod.yml`）：
+
+| 服务 | 对外 | 说明 |
+|---|---|---|
+| caddy | **80 / 443** | 自动申请续期 Let's Encrypt 证书，反代到 frontend:80 |
+| frontend | 否（内网） | nginx 托管 dist，反代 `/api`、`/api/ws` 到 backend:8000 |
+| backend | 否（内网） | FastAPI，`CLOUD_DEBUG=false`，强制校验非默认密钥/口令 |
+| postgres | 否（内网） | 数据卷 `postgres_data` 持久化 |
+
+要点：
+- 生产口令全部随机生成并写入 `deploy/prod/.env`（权限 600，已被 `.gitignore` 忽略，不会入库）。
+- 只有服务器本身有公网 IP 才能签证书；纯 IP 无域名时把 `DOMAIN` 设为 `:80` 走 HTTP（不推荐，登录凭据会明文传输）。
+- 切换真实云手机仍是改 `CLOUD_DEVICE_BACKEND=redroid`，并按场景 B 挂载 `/var/run/docker.sock` 与内核模块。
+- 证书签发失败先看 `docker compose -f deploy/prod/docker-compose.prod.yml logs -f caddy`，多数是 DNS 未生效或 80 端口被占。
+
+---
+
 ## 场景 A：simulator demo（任意主机，推荐先跑这个）
 
 一条命令拉起 postgres + redis + backend + frontend：

@@ -76,6 +76,17 @@ docker compose up -d --build          # postgres + backend + frontend（redis �
 # 打开 http://localhost 登录 admin/admin123
 ```
 
+## 公网部署（自动 HTTPS）
+
+一台有公网 IP 的 Linux 服务器 + 一个已解析到该机的域名：
+
+```bash
+bash deploy/scripts/deploy-prod.sh    # 首次生成随机密钥与配置，按提示填 DOMAIN/ACME_EMAIL 后再执行一次
+```
+
+Caddy 自动签发 Let's Encrypt 证书，只对外暴露 80/443，后端与数据库留在内网。
+详见 [deploy/README.md](deploy/README.md) 的「场景 0」。
+
 ## 切换到真实 Redroid（Linux 宿主机）
 
 ```bash

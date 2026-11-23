@@ -1,0 +1,34 @@
+# Caddy 反向代理 —— 自动申请/续期 Let's Encrypt 证书，HTTP 自动跳 HTTPS
+# 变量：DOMAIN / ACME_EMAIL 由 deploy/prod/.env 注入（见 docker-compose.prod.yml）
+
+{
+	# 未填邮箱时用内部 CA 会不可信，所以邮箱强烈建议填写
+	email {$ACME_EMAIL}
+	# 申请失败时退回 HTTP，便于先验证服务再排查证书问题
+	# on_demand_tls { ask http://frontend:80/ }
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+
+	# 全部流量交给前端 nginx：静态资源 + /api（含 /api/ws WebSocket）
+	reverse_proxy frontend:80 {
+		# 实时预览是 WebSocket 长连接，关闭缓冲保证帧不积压
+		flush_interval -1
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	log {
+		output file /data/access.log {
+			roll_size 20MiB
+			roll_keep 5
+		}
+	}
+}
